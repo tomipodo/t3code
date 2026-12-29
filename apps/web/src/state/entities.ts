@@ -35,6 +35,12 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
 import * as Atom from "effect/reactivity/Atom";
+import {
+  deriveThreadFamilyTree,
+  sameThreadFamilyTree,
+  threadFamilyTreeLineage,
+  type ThreadFamilyTree,
+} from "@t3tools/client-runtime/state/thread-family-tree";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentProjects } from "./projects";
 import { useEnvironmentQuery } from "./query";
@@ -44,7 +50,12 @@ import {
   allEnvironmentProjectSnapshotsReadyAtom,
   allEnvironmentShellsBootstrappedAtom,
 } from "./shell";
-import { environmentThreadDetails, environmentThreadShells, threadFamilies } from "./threads";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  threadFamilies,
+  threadLaunchOrigins,
+} from "./threads";
 import { waitForAtomValue } from "./waitForAtomValue";
 import { translatableError } from "@t3tools/client-runtime/errors";
 import {
@@ -727,6 +738,58 @@ export function useDescendantSubagentShells(
       ? EMPTY_SUBAGENT_SHELLS_ATOM
       : environmentThreadShells.descendantSubagentsAtom(ref),
   );
+}
+
+const threadFamilyTreeAtomFamily = Atom.family((key: string) => {
+  const ref = parseThreadKey(key);
+  let previous: ThreadFamilyTree | null = null;
+  return Atom.make((get) => {
+    const threads = get(environmentThreadShells.environmentThreadsAtom(ref.environmentId));
+    // Only an agent launches a thread of its own, and such a thread heads its own family; each
+    // candidate's launcher is one small read, kept for the session.
+    const launches = threads.flatMap((thread) => {
+      if (thread.createdBy !== "agent" || thread.lineage.parentThreadId !== null) return [];
+      const origin = get(threadLaunchOrigins.originAtom(ref.environmentId, thread.id));
+      // A launcher in another environment has no node here to hang from.
+      return origin === null ||
+        (origin.environmentId !== undefined && origin.environmentId !== ref.environmentId)
+        ? []
+        : [{ threadId: thread.id, launchedFromThreadId: origin.threadId, title: origin.title }];
+    });
+    const shape = deriveThreadFamilyTree({ threads, threadId: ref.threadId, launches });
+    // Only the viewed thread and the threads above it: reading an outline loads that thread, and
+    // a family can be large. Their records cover this thread, its children and every sibling on
+    // the way up.
+    const subagents =
+      shape === null
+        ? []
+        : threadFamilyTreeLineage(shape, ref.threadId).flatMap(
+            (threadId) =>
+              get(
+                environmentThreadDetails.threadOutlineAtom({
+                  environmentId: ref.environmentId,
+                  threadId,
+                }),
+              )?.projection.subagents ?? [],
+          );
+    const next =
+      subagents.length === 0
+        ? shape
+        : deriveThreadFamilyTree({ threads, threadId: ref.threadId, subagents, launches });
+    // Streaming ticks replace shell rows without changing the drawing.
+    if (sameThreadFamilyTree(previous, next)) return previous;
+    previous = next;
+    return next;
+  }).pipe(Atom.withLabel(`web-thread-family-tree:${key}`));
+});
+
+/**
+ * The laid-out tree of every thread in `ref`'s family. Mounts the family read while in use, so
+ * idle children the shell leaves out are drawn too.
+ */
+export function useThreadFamilyTree(ref: ScopedThreadRef): ThreadFamilyTree | null {
+  useAtomMount(threadFamilies.mountAtom(ref.environmentId, ref.threadId, "family-tree"));
+  return useAtomValue(threadFamilyTreeAtomFamily(threadKey(ref)));
 }
 
 const NO_SUBAGENTS_ATOM = Atom.make(false);
