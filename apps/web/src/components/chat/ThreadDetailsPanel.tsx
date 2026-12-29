@@ -19,6 +19,7 @@ import { OpenInPicker } from "./OpenInPicker";
 import { ThreadDetailsMachineLoad } from "./ThreadDetailsMachineLoad";
 import { ThreadAutomationsPanel } from "./ThreadAutomationsPanel";
 import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
+import { ThreadFamilyGraphSection } from "./ThreadFamilyGraph";
 import { ThreadRepositorySections } from "./ThreadRepositorySections";
 import { ThreadServersPanel } from "./ThreadServersPanel";
 import {
@@ -337,6 +338,13 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                 threadId={props.threadId}
                 showLineage={visible.lineage}
                 showSideChats={visible.sideChats}
+              />
+            ) : null,
+          orchestration:
+            density === "full" && !props.draftId && visible.orchestration ? (
+              <ThreadFamilyGraphSection
+                environmentId={props.environmentId}
+                threadId={props.threadId}
               />
             ) : null,
           tasks:
